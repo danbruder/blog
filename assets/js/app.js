@@ -1,406 +1,495 @@
-// Handles method=PUT/DELETE and CSRF submits for <.link> with a method attr.
-import "phoenix_html"
-import {Socket} from "phoenix"
-import {LiveSocket} from "phoenix_live_view"
+// Small vanilla JS for the server-rendered pages: theme toggle, mobile nav,
+// code highlighting, kudos, the page-view beacon and "reading now"
+// heartbeat, the Sea's page boot and minimap, and the glue that starts the
+// Elm app on /admin and the games (window.startElm).
 import hljs from "highlight.js/lib/common"
 import {seaBus} from "./sea/bus.js"
 
-// Syntax-highlight code blocks in rendered markdown. Earmark emits
-// <pre><code class="elixir">…</code></pre>; highlight.js reads that class.
-function highlightIn(el) {
-  el.querySelectorAll("pre code").forEach((block) => {
-    delete block.dataset.highlighted
-    hljs.highlightElement(block)
+const $ = (sel, root = document) => root.querySelector(sel)
+const sailorId = () => window.SAILOR_ID || ""
+
+function postJSON(url, body, opts = {}) {
+  return fetch(url, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body),
+    credentials: "same-origin",
+    ...opts
   })
 }
 
-let Hooks = {
-  Highlight: {
-    mounted() { highlightIn(this.el) },
-    updated() { highlightIn(this.el) }
-  },
-  // Light/dark theme toggle. Theme is a pure client concern: flip
-  // dataset.theme on <html> and persist to localStorage. The label always
-  // names the theme you'd switch TO. The 3D sea lives at its own route
-  // (/sea), not a theme.
-  ThemeToggle: {
-    mounted() {
-      const sync = () => {
-        this.el.textContent =
-          document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"
-      }
+// ------------------------------------------------------------ page chrome
+
+function themeToggle() {
+  const el = $("#theme-toggle")
+  if (!el) return
+  // The label names the theme you'd switch TO.
+  const sync = () => {
+    el.textContent = document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"
+  }
+  sync()
+  el.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark"
+    document.documentElement.dataset.theme = next
+    localStorage.theme = next
+    sync()
+  })
+}
+
+function mobileNav() {
+  const toggle = $("#mobile-nav-toggle")
+  const nav = $("#mobile-nav")
+  if (!toggle || !nav) return
+  toggle.addEventListener("click", () => nav.classList.toggle("hidden"))
+}
+
+function flash() {
+  const el = $("[data-dismiss-flash]")
+  if (!el) return
+  el.addEventListener("click", () => el.remove())
+  setTimeout(() => el.remove(), 6000)
+}
+
+// A way back into the sea, on every page but /sea once a sea session has
+// docked somewhere. Dismissing hides it until the next dock.
+function seaBanner() {
+  const el = $("#sea-banner")
+  if (!el) return
+  const sync = () => {
+    const show = sessionStorage.seaActive === "1" && sessionStorage.seaBannerDismissed !== "1"
+    el.style.display = show ? "flex" : "none"
+  }
+  sync()
+  const dismiss = $("[data-dismiss]", el)
+  if (dismiss) {
+    dismiss.addEventListener("click", () => {
+      sessionStorage.seaBannerDismissed = "1"
       sync()
-      this.el.addEventListener("click", () => {
-        const next =
-          document.documentElement.dataset.theme === "dark" ? "light" : "dark"
-        document.documentElement.dataset.theme = next
-        localStorage.theme = next
-        sync()
+    })
+  }
+}
+
+// Rendered markdown has <pre><code class="rust">…</code></pre>.
+function highlight() {
+  document.querySelectorAll(".markdown-content pre code").forEach((block) => hljs.highlightElement(block))
+}
+
+// ------------------------------------------------------ beacon + presence
+
+const HEARTBEAT_MS = 20000
+
+function setViewers(n) {
+  if (typeof n !== "number") return
+  document.querySelectorAll("[data-viewers]").forEach((el) => (el.textContent = n))
+  const box = $("#viewer-count")
+  if (box) box.style.display = n > 0 ? "" : "none"
+}
+
+// One page view per page load (only browsers running JS are counted, as
+// before), then a heartbeat so this tab shows up in "reading now".
+function track() {
+  if (document.body.dataset.track !== "1") return
+  const path = location.pathname
+  postJSON("/e", {path, referrer: document.referrer || null, sid: sailorId()})
+    .then((r) => r.json())
+    .then((d) => setViewers(d.viewers))
+    .catch(() => {})
+  const beat = () => {
+    if (document.visibilityState === "hidden") return
+    postJSON("/e/ping", {path, sid: sailorId()})
+      .then((r) => r.json())
+      .then((d) => setViewers(d.viewers))
+      .catch(() => {})
+  }
+  setInterval(beat, HEARTBEAT_MS)
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") beat()
+  })
+  window.addEventListener("pagehide", () => {
+    postJSON("/e/ping", {path, sid: sailorId(), leave: true}, {keepalive: true}).catch(() => {})
+  })
+}
+
+// ------------------------------------------------------------------ kudos
+
+// Hold the thumbs-up for 3 seconds. All client-side, so the fill and the
+// confetti never wait on the server; it hears about it once, at the end.
+function kudos() {
+  const el = $("#kudos")
+  if (!el) return
+  const HOLD_MS = 3000
+  const HOLD_SCALE = 1.5
+  const button = $("[data-kudos-button]", el)
+  const fill = $("[data-kudos-fill]", el)
+  const countEl = $("[data-kudos-count]", el)
+  const labelEl = $("[data-kudos-label]", el)
+  let given = el.dataset.given === "true"
+  let timer = null
+
+  const setFill = (fraction, animate) => {
+    const transition = animate
+      ? `height ${animate}ms linear, color ${animate}ms ${fraction > 0 ? "ease-in" : "ease"}`
+      : "none"
+    fill.style.transition = transition
+    fill.style.height = `${fraction * 100}%`
+    button.style.transition = animate ? `${transition}, transform ${animate}ms ease` : "none"
+    button.style.color = fraction > 0 ? "var(--on-lime)" : ""
+  }
+
+  const markGiven = () => {
+    el.classList.remove("is-holding")
+    el.classList.add("is-given")
+    button.style.transform = "scale(1)"
+    setFill(1, false)
+    if (labelEl) labelEl.textContent = "thanks!"
+    button.disabled = true
+  }
+
+  const complete = () => {
+    timer = null
+    given = true
+    markGiven()
+    confetti()
+    postJSON("/kudos", {path: el.dataset.path, session_id: sailorId()})
+      .then((r) => r.json())
+      .then((d) => {
+        if (countEl && typeof d.kudos === "number") countEl.textContent = d.kudos
       })
+      .catch(() => {}) // best-effort: the hold already happened
+  }
+
+  const startHold = () => {
+    if (given || timer) return
+    el.classList.add("is-holding")
+    setFill(1, HOLD_MS)
+    button.style.transform = `scale(${HOLD_SCALE})`
+    timer = setTimeout(complete, HOLD_MS)
+  }
+
+  const cancelHold = () => {
+    if (!timer) return
+    clearTimeout(timer)
+    timer = null
+    el.classList.remove("is-holding")
+    setFill(0, 250)
+    button.style.transform = "scale(1)"
+  }
+
+  setFill(0, false)
+  if (given) {
+    markGiven()
+  } else {
+    button.addEventListener("pointerenter", startHold)
+    button.addEventListener("pointerleave", cancelHold)
+    button.addEventListener("pointerdown", (e) => e.preventDefault())
+  }
+}
+
+function confetti() {
+  const colors = ["var(--color-lime)", "var(--color-signal)", "var(--color-ink)", "#f97316", "#e879f9"]
+  const field = document.createElement("div")
+  field.className = "kudos-confetti-field"
+  document.body.appendChild(field)
+  for (let i = 0; i < 110; i++) {
+    const piece = document.createElement("span")
+    piece.className = "kudos-confetti-piece"
+    piece.style.left = `${Math.random() * 100}vw`
+    piece.style.background = colors[i % colors.length]
+    piece.style.setProperty("--drift", `${(Math.random() - 0.5) * 160}px`)
+    piece.style.setProperty("--spin", `${(Math.random() - 0.5) * 900}deg`)
+    piece.style.animationDuration = `${1.8 + Math.random() * 1.4}s`
+    piece.style.animationDelay = `${Math.random() * 0.35}s`
+    field.appendChild(piece)
+  }
+  setTimeout(() => field.remove(), 3600)
+}
+
+// -------------------------------------------------------------------- sea
+
+// The three.js bundle only loads on /sea (a variable, so esbuild leaves
+// the import alone).
+const SEA_BUNDLE = "/assets/js/sea/index.js"
+function sea() {
+  const root = $("#sea-root")
+  if (!root) return
+  Promise.all([import(SEA_BUNDLE), fetch("/sea/islands.json").then((r) => r.json())])
+    .then(([mod, {islands}]) => {
+      mod.startSea({el: root, sailorId: sailorId(), islands})
+      window.addEventListener("pagehide", () => mod.stopSea())
+    })
+    .catch((e) => console.error("sea failed to start", e))
+  minimap($("#sea-minimap"))
+  // Leaving on purpose ends the session: no "continue exploring" banner.
+  const leave = $("[data-leave-sea]")
+  if (leave) leave.addEventListener("click", () => sessionStorage.removeItem("seaActive"))
+}
+
+// Islands and other sailors from the scene's "sea:tick" events; a click
+// steers the boat there via "sea:navigate".
+function minimap(canvas) {
+  if (!canvas) return
+  const ctx = canvas.getContext("2d")
+  const w = canvas.width
+  const h = canvas.height
+  let state = null
+  const color = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+
+  const bounds = () => {
+    const pts = [{x: 0, z: 0}, ...state.islands, ...state.boats, state.self]
+    const xs = pts.map((p) => p.x)
+    const zs = pts.map((p) => p.z)
+    const pad = 20
+    return {minX: Math.min(...xs) - pad, maxX: Math.max(...xs) + pad, minZ: Math.min(...zs) - pad, maxZ: Math.max(...zs) + pad}
+  }
+  const toScreen = (x, z, b) => ({px: ((x - b.minX) / (b.maxX - b.minX)) * w, py: ((z - b.minZ) / (b.maxZ - b.minZ)) * h})
+  const dot = (x, y, r) => {
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  const draw = () => {
+    ctx.clearRect(0, 0, w, h)
+    const b = bounds()
+    const ink = color("--color-ink-3")
+    const lime = color("--color-lime")
+    for (const isl of state.islands) {
+      const {px, py} = toScreen(isl.x, isl.z, b)
+      ctx.fillStyle = isl.trending ? lime : ink
+      dot(px, py, isl.trending ? 4 : 2.5)
     }
-  },
-  // Boots the 3D sea. Lives on the /sea route's own root element, so it
-  // mounts/unmounts on LiveView's normal navigation lifecycle instead of a
-  // separate toggle button racing a theme-change event. The heavy three.js
-  // bundle is only imported once this page actually mounts.
-  SeaMode: {
-    mounted() {
-      this.running = true
-      Promise.all([import("/assets/js/sea/index.js"), fetch("/sea/islands.json")]).then(
-        async ([mod, res]) => {
-          if (!this.running) return // navigated away before the bundle loaded
-          this.sea = mod
-          const {islands} = await res.json()
-          mod.startSea({el: this.el, sailorId: window.SAILOR_ID, islands})
-        }
-      )
-    },
-    destroyed() {
-      this.running = false
-      if (this.sea) this.sea.stopSea()
-      sessionStorage.removeItem("seaActive")
+    ctx.fillStyle = color("--color-signal")
+    for (const boat of state.boats) {
+      const {px, py} = toScreen(boat.x, boat.z, b)
+      dot(px, py, 3.5)
     }
-  },
-  // Sidebar minimap on the /sea page: draws islands + other sailors from
-  // "tick" events published by the sea scene, and lets a click steer the
-  // boat there via a "navigate" event. Statically bundled (no three.js), so
-  // it renders immediately even while the 3D scene is still loading.
-  SeaMinimap: {
-    mounted() {
-      this.ctx = this.el.getContext("2d")
-      this.w = this.el.width
-      this.h = this.el.height
-      this.state = null
+    const self = toScreen(state.self.x, state.self.z, b)
+    ctx.fillStyle = lime
+    ctx.strokeStyle = color("--color-ink")
+    ctx.lineWidth = 1.5
+    dot(self.px, self.py, 4.5)
+    ctx.stroke()
+  }
 
-      this.onTick = (e) => {
-        this.state = e.detail
-        this.draw()
-      }
-      seaBus.addEventListener("sea:tick", this.onTick)
+  seaBus.addEventListener("sea:tick", (e) => {
+    state = e.detail
+    draw()
+  })
+  canvas.addEventListener("click", (e) => {
+    if (!state) return
+    const rect = canvas.getBoundingClientRect()
+    const px = ((e.clientX - rect.left) / rect.width) * w
+    const py = ((e.clientY - rect.top) / rect.height) * h
+    const b = bounds()
+    const x = b.minX + (px / w) * (b.maxX - b.minX)
+    const z = b.minZ + (py / h) * (b.maxZ - b.minZ)
+    seaBus.dispatchEvent(new CustomEvent("sea:navigate", {detail: {x, z}}))
+  })
+}
 
-      this.el.addEventListener("click", (e) => {
-        if (!this.state) return
-        const rect = this.el.getBoundingClientRect()
-        const px = ((e.clientX - rect.left) / rect.width) * this.w
-        const py = ((e.clientY - rect.top) / rect.height) * this.h
-        const {x, z} = this.toWorld(px, py)
-        seaBus.dispatchEvent(new CustomEvent("sea:navigate", {detail: {x, z}}))
-      })
-    },
-    // World bounds padded a bit beyond the islands so boats near the edge
-    // aren't drawn right on the frame.
-    bounds() {
-      const pts = [{x: 0, z: 0}, ...this.state.islands, ...this.state.boats, this.state.self]
-      const xs = pts.map((p) => p.x)
-      const zs = pts.map((p) => p.z)
-      const pad = 20
-      return {
-        minX: Math.min(...xs) - pad,
-        maxX: Math.max(...xs) + pad,
-        minZ: Math.min(...zs) - pad,
-        maxZ: Math.max(...zs) + pad
-      }
-    },
-    toScreen(x, z, b) {
-      return {
-        px: ((x - b.minX) / (b.maxX - b.minX)) * this.w,
-        py: ((z - b.minZ) / (b.maxZ - b.minZ)) * this.h
-      }
-    },
-    toWorld(px, py) {
-      const b = this.bounds()
-      return {
-        x: b.minX + (px / this.w) * (b.maxX - b.minX),
-        z: b.minZ + (py / this.h) * (b.maxZ - b.minZ)
-      }
-    },
-    // Read live theme tokens rather than hardcoding hex — the minimap must
-    // stay legible whichever of light/dark is active, and canvas fillStyle
-    // accepts the same oklch() values the CSS custom properties use.
-    themeColor(name) {
-      return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-    },
-    draw() {
-      const {ctx, w, h, state} = this
-      ctx.clearRect(0, 0, w, h)
-      const b = this.bounds()
+// -------------------------------------------------------------------- elm
 
-      const inkColor = this.themeColor("--color-ink-3")
-      const limeColor = this.themeColor("--color-lime")
-      for (const isl of state.islands) {
-        const {px, py} = this.toScreen(isl.x, isl.z, b)
-        // Trending islands stand out here too — bigger, lime dot instead of
-        // the muted default, matching the beacon in the 3D scene.
-        ctx.fillStyle = isl.trending ? limeColor : inkColor
-        ctx.beginPath()
-        ctx.arc(px, py, isl.trending ? 4 : 2.5, 0, Math.PI * 2)
-        ctx.fill()
-      }
-
-      ctx.fillStyle = this.themeColor("--color-signal")
-      for (const boat of state.boats) {
-        const {px, py} = this.toScreen(boat.x, boat.z, b)
-        ctx.beginPath()
-        ctx.arc(px, py, 3.5, 0, Math.PI * 2)
-        ctx.fill()
-      }
-
-      const self = this.toScreen(state.self.x, state.self.z, b)
-      ctx.fillStyle = this.themeColor("--color-lime")
-      ctx.strokeStyle = this.themeColor("--color-ink")
-      ctx.lineWidth = 1.5
-      ctx.beginPath()
-      ctx.arc(self.px, self.py, 4.5, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.stroke()
-    },
-    destroyed() {
-      seaBus.removeEventListener("sea:tick", this.onTick)
+// Reconnecting websocket for a game page, wired to Elm ports.
+function gameSocket(path, onOpen, onMessage) {
+  let ws = null
+  let retry = 500
+  let closed = false
+  const connect = () => {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:"
+    ws = new WebSocket(`${proto}//${location.host}${path}`)
+    ws.binaryType = "arraybuffer"
+    ws.onopen = () => {
+      retry = 500
+      onOpen()
     }
-  },
-  // Top-of-page banner offering a way back into the sea, shown on every page
-  // except /sea itself once a sea session has been paused (docked at a
-  // post). Dismissing it hides it for the rest of this paused session; it
-  // re-appears the next time the sailor docks somewhere new.
-  SeaBanner: {
-    sync() {
-      const show =
-        sessionStorage.seaActive === "1" && sessionStorage.seaBannerDismissed !== "1"
-      this.el.style.display = show ? "flex" : "none"
-    },
-    mounted() {
-      this.sync()
-      this.el.querySelector("[data-dismiss]").addEventListener("click", () => {
-        sessionStorage.seaBannerDismissed = "1"
-        this.sync()
-      })
+    ws.onmessage = (e) => onMessage(e.data)
+    ws.onclose = () => {
+      if (closed) return
+      setTimeout(connect, retry)
+      retry = Math.min(retry * 2, 10000)
     }
-  },
-  // LiveView has no native phx-dblclick; bridge a dblclick into a server event.
-  DblClickEdit: {
-    mounted() {
-      this.el.addEventListener("dblclick", () => this.pushEvent("edit_name", {}))
-    }
-  },
-  // Toggles the mobile nav open/closed on small screens, and closes it again
-  // once the visitor taps a link (LiveView keeps the layout DOM across
-  // navigation, so the menu would otherwise stay open over the new page).
-  MobileNav: {
-    mounted() {
-      const nav = document.getElementById("mobile-nav")
-      this.el.addEventListener("click", () => {
-        if (nav) nav.classList.toggle("hidden")
-      })
-      if (nav) {
-        nav.addEventListener("click", (e) => {
-          if (e.target.closest("a")) nav.classList.add("hidden")
-        })
-      }
-    }
-  },
-  // Renders the shared sand grid onto a <canvas> and captures paint strokes.
-  // The server pushes the full grid as base64 on the "grid" event; this hook
-  // decodes it and repaints. Pointer drags send `paint` events back.
-  SandCanvas: {
-    mounted() {
-      this.w = parseInt(this.el.dataset.w, 10)
-      this.h = parseInt(this.el.dataset.h, 10)
-      this.el.width = this.w
-      this.el.height = this.h
-      this.ctx = this.el.getContext("2d")
-      this.colors = {
-        0: "#18181b", // empty
-        1: "#e6c07b", // sand
-        2: "#38bdf8", // water
-        3: "#71717a", // stone
-        4: "#92640f", // wood
-        5: "#f97316"  // fire
-      }
-      this.selected = () => parseInt(this.el.dataset.selected || "1", 10)
-      this.painting = false
-
-      this.handleEvent("grid", ({grid}) => this.draw(grid))
-
-      const paintAt = (e) => {
-        const rect = this.el.getBoundingClientRect()
-        const px = e.clientX - rect.left
-        const py = e.clientY - rect.top
-        const gx = Math.floor((px / rect.width) * this.w)
-        const gy = Math.floor((py / rect.height) * this.h)
-        const r = 2
-        const cells = []
-        for (let dy = -r; dy <= r; dy++) {
-          for (let dx = -r; dx <= r; dx++) {
-            const x = gx + dx, y = gy + dy
-            if (x >= 0 && x < this.w && y >= 0 && y < this.h && dx*dx + dy*dy <= r*r) {
-              cells.push(y * this.w + x)
-            }
-          }
-        }
-        if (cells.length) this.pushEvent("paint", {cells, element: this.selected()})
-      }
-
-      this.el.addEventListener("pointerdown", (e) => { this.painting = true; paintAt(e) })
-      this.el.addEventListener("pointermove", (e) => { if (this.painting) paintAt(e) })
-      window.addEventListener("pointerup", () => { this.painting = false })
-      // Stop touch-drag from scrolling/zooming while painting.
-      this.el.style.touchAction = "none"
-    },
-
-    draw(b64) {
-      const bin = atob(b64)
-      const img = this.ctx.createImageData(this.w, this.h)
-      for (let i = 0; i < bin.length; i++) {
-        const hex = this.colors[bin.charCodeAt(i)] || this.colors[0]
-        const r = parseInt(hex.slice(1, 3), 16)
-        const g = parseInt(hex.slice(3, 5), 16)
-        const bl = parseInt(hex.slice(5, 7), 16)
-        const o = i * 4
-        img.data[o] = r; img.data[o+1] = g; img.data[o+2] = bl; img.data[o+3] = 255
-      }
-      this.ctx.putImageData(img, 0, 0)
-    }
-  },
-  // The "hold for 3s to give kudos" button under each post. Hold state and
-  // the completion fetch are entirely client-driven (phx-update="ignore" --
-  // see BlogWeb.PostLive.Show) so the confetti and fill never wait on a
-  // server round trip; the server only needs to know once, when the hold
-  // actually completes.
-  Kudos: {
-    HOLD_MS: 3000,
-    // Scale reached at the end of the hold -- big enough that "getting
-    // bigger" reads clearly rather than needing a side-by-side to notice.
-    HOLD_SCALE: 1.5,
-
-    mounted() {
-      this.button = this.el.querySelector("[data-kudos-button]")
-      this.fill = this.el.querySelector("[data-kudos-fill]")
-      this.countEl = this.el.querySelector("[data-kudos-count]")
-      this.labelEl = this.el.querySelector("[data-kudos-label]")
-      this.path = this.el.dataset.path
-      this.given = this.el.dataset.given === "true"
-      this.timer = null
-
-      this.setFill(0, false)
-
-      if (this.given) {
-        this.markGiven()
-      } else {
-        this.button.addEventListener("pointerenter", () => this.startHold())
-        this.button.addEventListener("pointerleave", () => this.cancelHold())
-        // Prevent a click/tap alone (no hold) from doing anything odd.
-        this.button.addEventListener("pointerdown", (e) => e.preventDefault())
-      }
-    },
-
-    destroyed() {
-      if (this.timer) clearTimeout(this.timer)
-    },
-
-    // fraction is 0..1 of the square to fill from the bottom up; animate
-    // (ms, or false) controls whether the fill/color/icon transition
-    // smoothly (holding/resetting) or jump instantly (initial paint,
-    // already-given state). Fill and icon color move together so the
-    // button has already reached its "given" look the instant it's full.
-    setFill(fraction, animate) {
-      const transition = animate
-        ? `height ${animate}ms linear, color ${animate}ms ${fraction > 0 ? "ease-in" : "ease"}`
-        : "none"
-      this.fill.style.transition = transition
-      this.fill.style.height = `${fraction * 100}%`
-      this.button.style.transition = animate ? `${transition}, transform ${animate}ms ease` : "none"
-      this.button.style.color = fraction > 0 ? "var(--on-lime)" : ""
-    },
-
-    startHold() {
-      if (this.given || this.timer) return
-      this.el.classList.add("is-holding")
-      // Set the transition (via setFill) before the transform it covers,
-      // so the button's very first hold picks it up rather than snapping.
-      this.setFill(1, this.HOLD_MS)
-      this.button.style.transform = `scale(${this.HOLD_SCALE})`
-      this.timer = setTimeout(() => this.complete(), this.HOLD_MS)
-    },
-
-    cancelHold() {
-      if (!this.timer) return
-      clearTimeout(this.timer)
-      this.timer = null
-      this.el.classList.remove("is-holding")
-      this.setFill(0, 250)
-      this.button.style.transform = "scale(1)"
-    },
-
-    complete() {
-      this.timer = null
-      this.given = true
-      this.markGiven()
-      this.confetti()
-
-      const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
-
-      fetch("/kudos", {
-        method: "POST",
-        headers: {"Content-Type": "application/json", "x-csrf-token": csrfToken},
-        body: JSON.stringify({path: this.path, session_id: window.SAILOR_ID})
-      })
-        .then((res) => res.json())
-        .then((data) => {
-          if (this.countEl && typeof data.kudos === "number") {
-            this.countEl.textContent = data.kudos
-          }
-        })
-        .catch(() => {}) // best-effort -- the hold already happened visually
-    },
-
-    markGiven() {
-      this.el.classList.remove("is-holding")
-      this.el.classList.add("is-given")
-      this.button.style.transform = "scale(1)"
-      this.setFill(1, false)
-      if (this.labelEl) this.labelEl.textContent = "thanks!"
-      this.button.disabled = true
-    },
-
-    confetti() {
-      const colors = [
-        "var(--color-lime)",
-        "var(--color-signal)",
-        "var(--color-ink)",
-        "#f97316",
-        "#e879f9"
-      ]
-      const field = document.createElement("div")
-      field.className = "kudos-confetti-field"
-      document.body.appendChild(field)
-
-      for (let i = 0; i < 110; i++) {
-        const piece = document.createElement("span")
-        piece.className = "kudos-confetti-piece"
-        piece.style.left = `${Math.random() * 100}vw`
-        piece.style.background = colors[i % colors.length]
-        piece.style.setProperty("--drift", `${(Math.random() - 0.5) * 160}px`)
-        piece.style.setProperty("--spin", `${(Math.random() - 0.5) * 900}deg`)
-        piece.style.animationDuration = `${1.8 + Math.random() * 1.4}s`
-        piece.style.animationDelay = `${Math.random() * 0.35}s`
-        field.appendChild(piece)
-      }
-
-      setTimeout(() => field.remove(), 3600)
+  }
+  connect()
+  window.addEventListener("pagehide", () => {
+    closed = true
+    ws.close()
+  })
+  return {
+    send: (obj) => {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj))
     }
   }
 }
 
-let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
-let liveSocket = new LiveSocket("/live", Socket, {
-  longPollFallbackMs: 2500,
-  hooks: Hooks,
-  params: {_csrf_token: csrfToken, sailor_id: window.SAILOR_ID, referrer: document.referrer}
-})
+const SAND_COLORS = [
+  [0x18, 0x18, 0x1b], // empty
+  [0xe6, 0xc0, 0x7b], // sand
+  [0x38, 0xbd, 0xf8], // water
+  [0x71, 0x71, 0x7a], // stone
+  [0x92, 0x64, 0x0f], // wood
+  [0xf9, 0x73, 0x16] // fire
+]
 
-liveSocket.connect()
-window.liveSocket = liveSocket
+// The sand grid is drawn here, not in Elm: 9,600 cells every 66 ms is a
+// canvas job. Elm owns the palette and buttons, and says what to paint.
+function sandCanvas(app, socket) {
+  let canvas = null
+  let ctx = null
+  let w = 0
+  let h = 0
+  let last = null
+  let selected = 1
+  let painting = false
 
-if (typeof CSS !== "undefined" && CSS.paintWorklet) {
-  CSS.paintWorklet.addModule("/assets/js/paintWorklet.js")
+  const draw = () => {
+    if (!ctx || !last) return
+    const img = ctx.createImageData(w, h)
+    for (let i = 0; i < last.length; i++) {
+      const c = SAND_COLORS[last[i]] || SAND_COLORS[0]
+      const o = i * 4
+      img.data[o] = c[0]
+      img.data[o + 1] = c[1]
+      img.data[o + 2] = c[2]
+      img.data[o + 3] = 255
+    }
+    ctx.putImageData(img, 0, 0)
+  }
+
+  const paintAt = (e) => {
+    const rect = canvas.getBoundingClientRect()
+    const gx = Math.floor(((e.clientX - rect.left) / rect.width) * w)
+    const gy = Math.floor(((e.clientY - rect.top) / rect.height) * h)
+    const r = 2
+    const cells = []
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const x = gx + dx
+        const y = gy + dy
+        if (x >= 0 && x < w && y >= 0 && y < h && dx * dx + dy * dy <= r * r) cells.push(y * w + x)
+      }
+    }
+    if (cells.length) socket.send({t: "paint", cells, element: selected})
+  }
+
+  const attach = () => {
+    canvas = document.getElementById("sand-canvas")
+    if (!canvas || canvas.dataset.attached) return
+    canvas.dataset.attached = "1"
+    w = parseInt(canvas.dataset.w, 10)
+    h = parseInt(canvas.dataset.h, 10)
+    canvas.width = w
+    canvas.height = h
+    canvas.style.touchAction = "none"
+    ctx = canvas.getContext("2d")
+    canvas.addEventListener("pointerdown", (e) => {
+      painting = true
+      paintAt(e)
+    })
+    canvas.addEventListener("pointermove", (e) => {
+      if (painting) paintAt(e)
+    })
+    window.addEventListener("pointerup", () => (painting = false))
+    draw()
+  }
+
+  app.ports.sandSelect.subscribe((code) => (selected = code))
+  app.ports.sandClear.subscribe(() => socket.send({t: "clear"}))
+  return {
+    frame: (buf) => {
+      last = new Uint8Array(buf)
+      requestAnimationFrame(() => {
+        attach()
+        draw()
+      })
+    }
+  }
 }
+
+function localDate() {
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+// <markdown-preview html="…">: the editor's preview. Elm can't set
+// innerHTML, so it sets this attribute; the HTML is the server's own
+// markdown rendering of the admin's draft.
+if (window.customElements && !customElements.get("markdown-preview")) {
+  customElements.define(
+    "markdown-preview",
+    class extends HTMLElement {
+      static get observedAttributes() {
+        return ["html"]
+      }
+      attributeChangedCallback() {
+        this.innerHTML = this.getAttribute("html") || ""
+        this.querySelectorAll("pre code").forEach((b) => hljs.highlightElement(b))
+      }
+    }
+  )
+}
+
+window.startElm = function ({page, id, search}) {
+  // Elm replaces the node it mounts on; mount on a child so #elm (and its
+  // layout classes) stays.
+  const host = document.getElementById("elm")
+  const node = document.createElement("div")
+  host.appendChild(node)
+  const app = window.Elm.Main.init({
+    node,
+    flags: {page, id: id || 0, search: search || "", today: localDate()}
+  })
+  if (page === "snake") {
+    const socket = gameSocket(
+      "/ws/snake",
+      () => app.ports.gameStatus.send(true),
+      (data) => {
+        try {
+          app.ports.gameIn.send(JSON.parse(data))
+        } catch (_) {}
+      }
+    )
+    app.ports.gameOut.subscribe((msg) => socket.send(msg))
+  } else if (page === "sand") {
+    let sand = null
+    const socket = gameSocket(
+      "/ws/sand",
+      () => app.ports.gameStatus.send(true),
+      (data) => {
+        if (data instanceof ArrayBuffer && sand) sand.frame(data)
+      }
+    )
+    sand = sandCanvas(app, socket)
+  }
+  if (app.ports.navigate) {
+    app.ports.navigate.subscribe(({url, replace}) => {
+      if (replace) history.replaceState(null, "", url)
+      else location.href = url
+    })
+  }
+  if (app.ports.confirmDelete) {
+    app.ports.confirmDelete.subscribe(({id, title}) => {
+      // A native confirm keeps "delete" two deliberate steps.
+      if (window.confirm(`Delete "${title}"? This can't be undone.`)) app.ports.deleteConfirmed.send(id)
+    })
+  }
+}
+
+// ------------------------------------------------------------------- boot
+
+function boot() {
+  themeToggle()
+  mobileNav()
+  flash()
+  seaBanner()
+  highlight()
+  kudos()
+  track()
+  sea()
+  if (typeof CSS !== "undefined" && CSS.paintWorklet) {
+    CSS.paintWorklet.addModule("/assets/js/paintWorklet.js")
+  }
+}
+
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot)
+else boot()

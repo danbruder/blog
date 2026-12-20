@@ -1,0 +1,8 @@
+{% extends "site.html" %}
+{% import "macros.html" as m %}
+{% block main %}
+{% call m::hero("404", "That page doesn't exist.", "") %}
+<div class="px-6 pt-10 sm:px-10 lg:px-14">
+  <a href="/" class="font-semibold !shadow-[inset_0_-1px_0_var(--color-ink)] hover:!bg-lime hover:!text-on-lime">Back to the writing</a>
+</div>
+{% endblock %}

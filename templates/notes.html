@@ -1,0 +1,32 @@
+{% extends "site.html" %}
+{% import "macros.html" as m %}
+{% block main %}
+{% call m::hero("Notes", "The lab notebook.", "Small learnings and TILs, quicker and rougher than the blog. The things I looked up once and refused to look up twice.") %}
+
+<div class="px-6 pt-10 sm:px-10 lg:px-14 pt-0">
+  {% for note in notes %}
+  <a
+    href="{{ note.href }}"
+    class="grid grid-cols-[84px_minmax(0,1fr)] items-baseline gap-4 border-b border-rule py-[13px] !shadow-none hover:!bg-transparent sm:grid-cols-[92px_minmax(0,1fr)_110px] sm:gap-5"
+  >
+    {% if let Some(date) = note.date %}
+    <time datetime="{{ date.iso }}" class="text-[11.5px] tracking-[0.04em] text-ink-3">{{ date.long }}</time>
+    {% else %}
+    <span class="text-[11.5px] text-ink-3"></span>
+    {% endif %}
+    <span class="text-[15.5px] leading-[1.4] text-ink hover:bg-lime hover:text-on-lime">
+      {{ note.title }}
+    </span>
+    {% if let Some(tag) = note.tag %}
+    <span class="hidden text-right text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-3 sm:block">
+      {{ tag }}
+    </span>
+    {% endif %}
+  </a>
+  {% endfor %}
+
+  <p class="pt-6 text-[13px] text-ink-3">
+    {{ notes.len() }} {% if notes.len() == 1 %}note{% else %}notes{% endif %}
+  </p>
+</div>
+{% endblock %}

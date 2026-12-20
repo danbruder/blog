@@ -1,11 +1,13 @@
 module.exports = {
   content: [
     "./js/**/*.js",
-    "../lib/blog_web/**/*.*ex",
+    "../templates/**/*.html",
+    "../frontend/src/**/*.elm",
+    
     // Post/page bodies live in the DB but originate from these markdown
     // files, whose embedded HTML uses Tailwind classes (e.g. the `.browser`
     // chrome). Scan them so those classes aren't purged.
-    "../priv/legacy_content/**/*.md"
+    "../content/legacy/**/*.md"
   ],
   theme: {
     extend: {
