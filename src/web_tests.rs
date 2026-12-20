@@ -143,6 +143,23 @@ async fn missing_pages_drafts_and_old_urls() {
     assert!(moved.status.is_redirection());
     assert_eq!(location(&moved), "/notes/how-to-delete-a-git-tag");
 
+    // A moved slug that is a post again serves under /blog, no loop.
+    content::create(
+        &app.db.write(),
+        PostInput {
+            title: Some("Paint".into()),
+            slug: Some("creating-a-dynamic-background-image-with-css-painting-api".into()),
+            body: Some("x".into()),
+            kind: Some("post".into()),
+            published: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(get(&app, "/blog/creating-a-dynamic-background-image-with-css-painting-api").await.status, StatusCode::OK);
+    let back = get(&app, "/notes/creating-a-dynamic-background-image-with-css-painting-api").await;
+    assert_eq!(location(&back), "/blog/creating-a-dynamic-background-image-with-css-painting-api");
+
     let slash = get(&app, "/blog/first-post/").await;
     assert!(slash.status.is_redirection());
     assert_eq!(location(&slash), "/blog/first-post");

@@ -343,8 +343,13 @@ struct PostPage {
 }
 
 async fn blog_post(State(app): State<App>, headers: HeaderMap, Path(slug): Path<String>) -> Response {
+    // Only when it isn't a post now: one of these was turned back into a
+    // post, and redirecting it anyway looped with show_post's redirect.
     if MOVED_TO_NOTES.contains(&slug.as_str()) {
-        return Redirect::permanent(&format!("/notes/{slug}")).into_response();
+        let is_post = content::get_published_by_slug(&app.db.read(), &slug).ok().flatten().is_some_and(|p| p.kind == "post");
+        if !is_post {
+            return Redirect::permanent(&format!("/notes/{slug}")).into_response();
+        }
     }
     show_post(app, headers, &format!("/blog/{slug}"), &slug).await
 }
