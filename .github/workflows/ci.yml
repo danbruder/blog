@@ -1,70 +1,65 @@
-name: CI & Deploy
+name: CI
 
+# Tests run here; the litehouse deploy workflow only builds and ships.
 on:
-  push:
-    branches: [main, master]
   pull_request:
+  push:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
+  rust:
     runs-on: ubuntu-latest
-
-    env:
-      MIX_ENV: test
-
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: erlef/setup-beam@v1
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          otp-version: "27.3"
-          elixir-version: "1.17.3"
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # The DuckDB CLI (same version as the image) for the import test.
+      - name: Install DuckDB CLI
+        run: |
+          curl -fsSL -o /tmp/duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.4.3/duckdb_cli-linux-amd64.zip
+          sudo unzip -o /tmp/duckdb.zip -d /usr/local/bin
+          duckdb --version
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --locked
+        env:
+          DUCKDB_BIN: /usr/local/bin/duckdb
 
-      - name: Restore deps/build cache
-        uses: actions/cache@v5
-        with:
-          path: |
-            deps
-            _build
-          key: ${{ runner.os }}-mix-${{ hashFiles('**/mix.lock') }}
-          restore-keys: ${{ runner.os }}-mix-
-
-      - name: Install dependencies
-        run: mix deps.get
-
-      - name: Compile (warnings as errors)
-        run: mix compile --warnings-as-errors
-
-      - name: Run tests
-        run: mix test
-
-  deploy:
-    needs: test
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+  frontend:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Elm and elm-test
+        run: npm install -g elm@0.19.1-6 elm-test@0.19.1-revision16
+      - uses: actions/cache@v4
+        with:
+          path: ~/.elm
+          key: elm-${{ hashFiles('frontend/elm.json') }}
+      - name: Build (release)
+        run: bash scripts/build-frontend.sh --release
+      - name: Elm tests
+        working-directory: frontend
+        run: elm-test
+
+  # The image the deploy will ship, built (not pushed) on every PR.
+  image:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
-          tags: |
-            ghcr.io/danbruder/blog:latest
-            ghcr.io/danbruder/blog:${{ github.sha }}
+          push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: notify litehouse
-        run: |
-          curl -fsS -X POST "https://admin2.lh.danbruder.com/api/hooks/deploy" \
-            -H "Authorization: Bearer ${{ secrets.LITEHOUSE_DEPLOY_TOKEN }}" \
-            -H "Content-Type: application/json" \
-            -d "{\"app\":\"blog\",\"image\":\"ghcr.io/danbruder/blog:${{ github.sha }}\",\"sha\":\"${{ github.sha }}\"}"

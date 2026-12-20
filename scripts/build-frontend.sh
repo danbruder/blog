@@ -19,6 +19,9 @@ if [[ $release == 1 ]]; then elm_flags=(--optimize); esbuild_flags=(--minify); t
 test -s dist/assets/js/elm.js
 
 esb=assets/node_modules/.bin/esbuild
+if [[ $release == 1 ]]; then
+  $esb dist/assets/js/elm.js --minify --allow-overwrite --outfile=dist/assets/js/elm.js --log-level=warning
+fi
 $esb assets/js/app.js assets/js/paintWorklet.js --bundle --target=es2020 --outdir=dist/assets/js "${esbuild_flags[@]}" --log-level=warning
 $esb assets/js/sea/index.js --bundle --format=esm --target=es2020 --outdir=dist/assets/js/sea "${esbuild_flags[@]}" --log-level=warning
 

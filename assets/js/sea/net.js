@@ -1,5 +1,3 @@
-import {Socket} from "phoenix"
-
 // Base outgoing position rate: ~12 Hz, plenty smooth for a chase-cam boat.
 // See batterySendInterval() for when this backs off.
 const BASE_SEND_INTERVAL_MS = 80
@@ -17,7 +15,7 @@ const CRITICAL_BATTERY_SEND_INTERVAL_MS = 400 // <=10% and unplugged: ~2.5 Hz
 const MIN_INTERP_MS = 60
 const MAX_INTERP_MS = 1000
 
-// Owns the SeaChannel connection. Exposes the current roster (all visitors) and
+// Owns the /ws/sea connection (reconnecting after drops). Exposes the current roster (all visitors) and
 // a map of live sailor positions (interpolated toward the latest broadcast).
 export class SeaNet {
   constructor(sailorId) {
@@ -42,18 +40,14 @@ export class SeaNet {
     this._battery = null // set once/if the Battery Status API resolves
     this._onBatteryChange = null
 
-    const token = document
-      .querySelector("meta[name='csrf-token']")
-      .getAttribute("content")
-    this.socket = new Socket("/socket", {params: {_csrf_token: token}})
-    this.socket.connect()
-    this.channel = this.socket.channel("sea:ocean", {sailor_id: sailorId})
-
-    this.channel.on("roster", ({sailors}) => {
+    // Same events and payloads as the old Phoenix channel, as
+    // {"event", "payload"} JSON frames (see src/sea.rs).
+    this._handlers = new Map()
+    this.on("roster", ({sailors}) => {
       this.roster = sailors
       if (this.onRoster) this.onRoster(sailors)
     })
-    this.channel.on("pos", ({id, x, z, h}) => {
+    this.on("pos", ({id, x, z, h}) => {
       if (id === this.sailorId) return
       const now = performance.now()
       const last = this._lastReceivedAt.get(id)
@@ -74,34 +68,32 @@ export class SeaNet {
       cur.duration = last ? clamp(now - last, MIN_INTERP_MS, MAX_INTERP_MS) : MIN_INTERP_MS
       cur.elapsed = 0
     })
-    // The server already excludes the joining sailor from "arrived" via
-    // broadcast_from!, but "gone" (sent via broadcast! from terminate/2, when
-    // the leaving sailor's own socket is already closed) can't do the same —
-    // guard here so a sailor never toasts their own arrival/departure.
-    this.channel.on("arrived", ({id, flag}) => {
+    // The server never sends a sailor their own "arrived", "pos" or
+    // "emote"; guard anyway so a sailor never toasts themselves.
+    this.on("arrived", ({id, flag}) => {
       if (id !== this.sailorId && this.onArrive) this.onArrive(flag)
     })
-    this.channel.on("gone", ({id, flag}) => {
+    this.on("gone", ({id, flag}) => {
       this.remote.delete(id)
       this._lastReceivedAt.delete(id)
       if (id !== this.sailorId && this.onDepart) this.onDepart(flag)
     })
-    this.channel.on("emote", ({id}) => {
+    this.on("emote", ({id}) => {
       if (id !== this.sailorId && this.onEmote) this.onEmote(id)
     })
-    // "bottles" (the initial snapshot on join) and "bottle_dropped" (each
-    // subsequent one, including a bottle *this* sailor just dropped -- the
-    // server relays it back to every member rather than excluding the
-    // sender) both funnel through the same per-bottle callback.
-    this.channel.on("bottles", ({bottles}) => {
+    // "bottles" (the snapshot on join) and "bottle_dropped" (each new one,
+    // this sailor's own included) both go through the same callback.
+    this.on("bottles", ({bottles}) => {
       for (const b of bottles) this._addBottle(b)
     })
-    this.channel.on("bottle_dropped", (bottle) => this._addBottle(bottle))
-    this.channel.on("bottle_expired", ({id}) => {
+    this.on("bottle_dropped", (bottle) => this._addBottle(bottle))
+    this.on("bottle_expired", ({id}) => {
       this.bottles.delete(id)
       if (this.onBottleExpired) this.onBottleExpired(id)
     })
-    this.channel.join()
+    this._closed = false
+    this._retryMs = 500
+    this._connect()
 
     this._initBatteryAdaptiveRate()
   }
@@ -128,20 +120,57 @@ export class SeaNet {
     }
   }
 
+  on(event, fn) {
+    this._handlers.set(event, fn)
+  }
+
+  _connect() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:"
+    const ws = new WebSocket(`${proto}//${location.host}/ws/sea?sid=${encodeURIComponent(this.sailorId)}`)
+    this.ws = ws
+    ws.onopen = () => {
+      this._retryMs = 500
+    }
+    ws.onmessage = (e) => {
+      let msg
+      try {
+        msg = JSON.parse(e.data)
+      } catch (_) {
+        return
+      }
+      const fn = this._handlers.get(msg.event)
+      if (fn) fn(msg.payload || {})
+    }
+    ws.onclose = () => {
+      if (this._closed) return
+      // Boats seen before the drop are stale; the next roster/pos rebuilds them.
+      this.remote.clear()
+      this._lastReceivedAt.clear()
+      setTimeout(() => this._connect(), this._retryMs)
+      this._retryMs = Math.min(this._retryMs * 2, 10000)
+    }
+  }
+
+  _push(event, payload) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({event, payload}))
+    }
+  }
+
   // Throttle outgoing positions to _sendIntervalMs (adaptive, see above).
   sendPos(x, z, h) {
     const now = performance.now()
     if (now - this._lastSent < this._sendIntervalMs) return
     this._lastSent = now
-    this.channel.push("pos", {x, z, h})
+    this._push("pos", {x, z, h})
   }
 
   sendEmote() {
-    this.channel.push("emote", {})
+    this._push("emote", {})
   }
 
   dropBottle(x, z, text) {
-    this.channel.push("drop_bottle", {x, z, text})
+    this._push("drop_bottle", {x, z, text})
   }
 
   _addBottle(bottle) {
@@ -167,8 +196,8 @@ export class SeaNet {
   }
 
   destroy() {
-    try { this.channel.leave() } catch (_) {}
-    try { this.socket.disconnect() } catch (_) {}
+    this._closed = true
+    try { this.ws.close() } catch (_) {}
     if (this._battery && this._onBatteryChange) {
       this._battery.removeEventListener("levelchange", this._onBatteryChange)
       this._battery.removeEventListener("chargingchange", this._onBatteryChange)
