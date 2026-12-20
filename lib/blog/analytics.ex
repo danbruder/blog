@@ -145,6 +145,10 @@ defmodule Blog.Analytics do
 
   @impl true
   def init(opts) do
+    # Without trapping exits, a supervisor shutdown (every deploy's SIGTERM)
+    # kills this process without calling `terminate/2`, dropping whatever is
+    # still in the buffer (up to 5 seconds or 200 events).
+    Process.flag(:trap_exit, true)
     path = Keyword.fetch!(opts, :path)
     {:ok, db} = if path == :memory, do: Duckdbex.open(), else: Duckdbex.open(path)
     {:ok, conn} = Duckdbex.connection(db)
