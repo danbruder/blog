@@ -178,6 +178,17 @@ pub struct Layout {
     pub admin: bool,
     pub year: i32,
     pub flash: Option<String>,
+    /// Whether Turbo Drive handles navigation on this page (see
+    /// `turbo_drive`).
+    pub turbo: bool,
+}
+
+/// Public content pages navigate with Turbo Drive (fetch + body swap, no
+/// full reload). The Elm pages (admin, games), the Sea and /rpsb own their
+/// page lifecycle (websockets, inline boot scripts), so they always get a
+/// full page load. Keep in step with `FULL_LOAD` in assets/js/app.js.
+pub fn turbo_drive(path: &str) -> bool {
+    !(path == "/admin" || path.starts_with("/admin/") || path.starts_with("/games/") || path == "/sea" || path == "/rpsb")
 }
 
 pub fn is_admin(app: &App, headers: &HeaderMap) -> bool {
@@ -230,6 +241,7 @@ pub fn layout(app: &App, headers: &HeaderMap, path: &str, title: Option<String>,
         admin: is_admin(app, headers),
         year: chrono::Utc::now().year(),
         flash: None,
+        turbo: turbo_drive(path),
     }
 }
 
