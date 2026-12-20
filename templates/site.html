@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block body %}
+{% if let Some(flash) = l.flash %}
+<div id="flash" role="alert" data-dismiss-flash class="fixed right-3 top-3 z-50 w-80 border border-ink bg-lime p-3 text-sm text-on-lime">{{ flash }}</div>
+{% endif %}
+
+<div
+  id="sea-banner"
+  style="display: none"
+  class="items-center justify-center gap-3 bg-lime px-4 py-2 text-center text-[12.5px] font-semibold text-on-lime"
+>
+  <a href="/sea" class="!shadow-none !text-on-lime hover:!underline">
+    ⛵ Continue exploring in 3D →
+  </a>
+  <button
+    type="button"
+    data-dismiss
+    aria-label="Dismiss"
+    class="!shadow-none !text-on-lime text-base leading-none"
+  >×</button>
+</div>
+
+<div class="mx-auto grid min-h-screen max-w-[1180px] grid-cols-1 md:grid-cols-[244px_minmax(0,1fr)]">
+  <aside class="border-b border-ink md:border-b-0 md:border-r bg-paper md:sticky md:top-0 md:h-screen md:self-start">
+    <div class="flex h-full flex-col gap-8 px-7 py-6 md:py-8">
+      {# Brand #}
+      <div class="flex items-center justify-between gap-4 md:flex-col md:items-stretch">
+        <a href="/" class="flex items-center gap-3 !shadow-none hover:!bg-transparent md:block">
+          <img
+            src="/images/my-face-new.jpg"
+            alt="Dan Bruder"
+            class="h-11 w-11 border border-ink object-cover object-[50%_20%] grayscale contrast-[1.1] md:mb-3 md:h-14 md:w-14"
+          />
+          <div>
+            <div class="font-display text-[17px] font-bold tracking-[-0.025em] text-ink">
+              DAN BRUDER
+            </div>
+            <div class="mt-1 hidden text-[12.5px] leading-[1.45] text-ink-3 md:block">
+              Engineering director,<br />DroneDeploy.
+            </div>
+          </div>
+        </a>
+
+        <button
+          id="mobile-nav-toggle"
+          type="button"
+          class="text-2xl leading-none md:hidden"
+          aria-label="Toggle navigation"
+        >🍔</button>
+      </div>
+
+      {# Everything below the brand collapses behind the 🍔 on mobile; on
+         desktop it's the full-height nav + footer column. #}
+      <div id="mobile-nav" class="hidden flex-col gap-8 md:flex md:flex-1">
+        <nav class="flex flex-col">
+          {% for item in l.nav %}
+          <a
+            href="{{ item.href }}"
+            class="-mx-2 flex items-baseline justify-between px-2 py-2 text-[13px] uppercase tracking-[0.08em] !shadow-none transition-colors {% if item.active %}bg-paper-3 font-semibold !text-ink hover:!bg-paper-3{% else %}font-medium !text-ink-2 hover:!bg-transparent hover:!text-ink{% endif %}"
+          >
+            <span>{{ item.label }}</span>
+            <span class="text-[10.5px] text-ink-3">{{ item.count }}</span>
+          </a>
+          {% endfor %}
+        </nav>
+
+        <div class="hidden flex-1 md:block"></div>
+
+        {# Viewers: filled in and kept current by the heartbeat in app.js. #}
+        <div id="viewer-count" class="flex items-center gap-2 text-[11.5px] text-ink-2" {% if l.viewers == 0 %}style="display: none"{% endif %}>
+          <span class="inline-block h-2 w-2 bg-lime"></span>
+          <span data-viewers>{{ l.viewers }}</span> reading now
+        </div>
+
+        {# Secondary links #}
+        <div class="flex flex-col items-start gap-1.5 text-[12.5px] text-ink-2">
+          <a href="/sea" class="!shadow-none !text-ink-2 hover:!bg-lime hover:!text-on-lime">
+            ⛵ Explore in 3D
+          </a>
+          <a href="/blog/about" class="!shadow-[inset_0_-1px_0_var(--color-rule)] !text-ink-2">
+            About me
+          </a>
+          <a href="/rss.xml" class="!shadow-none !text-ink-2 hover:!text-on-lime">RSS</a>
+          <a href="https://github.com/danbruder" class="!shadow-none !text-ink-2 hover:!text-on-lime">
+            GitHub
+          </a>
+          {% if l.admin %}
+          <a href="/admin" class="!shadow-[inset_0_-1px_0_var(--color-rule)] !text-ink-2 hover:!text-ink">
+            Admin
+          </a>
+          {% endif %}
+        </div>
+
+        {# Footer: copyright + theme toggle #}
+        <div class="flex items-center justify-between gap-2 border-t border-rule pt-3.5">
+          <span class="text-[10.5px] uppercase tracking-[0.12em] text-ink-3">
+            &copy; {{ l.year }}
+          </span>
+          <button
+            id="theme-toggle"
+            type="button"
+            class="border border-ink px-2 py-1 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-ink transition-colors hover:bg-lime hover:text-on-lime"
+          ></button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <main class="min-w-0 pb-28">
+    {% block main %}{% endblock %}
+  </main>
+</div>
+{% endblock %}

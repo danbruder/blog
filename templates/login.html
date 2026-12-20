@@ -1,0 +1,24 @@
+{% extends "site.html" %}
+{% block main %}
+<div class="px-6 pt-10 sm:px-10 lg:px-14">
+  <div class="mx-auto max-w-sm py-24">
+    <h1 class="mb-6 font-display text-[28px] font-bold tracking-[-0.03em] text-ink">Admin login</h1>
+    {% if let Some(error) = error %}
+    <p class="mark mb-4 inline-block text-[13px]">{{ error }}</p>
+    {% endif %}
+    <form action="/admin/login" method="post">
+      <div class="mb-4">
+        <label for="password" class="label block">Password</label>
+        <input
+          type="password"
+          name="password"
+          id="password"
+          autofocus
+          class="mt-1 block w-full border border-ink bg-paper px-3 py-[10px] text-[14.5px] text-ink outline-none focus:shadow-[0_0_0_3px_var(--color-lime)]"
+        />
+      </div>
+      <button type="submit" class="w-full border border-ink bg-ink px-4 py-[10px] text-[13px] font-semibold tracking-[0.04em] text-paper transition-colors hover:bg-lime hover:text-on-lime">Log in</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

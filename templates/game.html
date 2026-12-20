@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="flex h-[100dvh] flex-col overflow-hidden bg-paper text-ink">
+  <header class="shrink-0 border-b border-ink bg-paper">
+    <div class="flex items-center justify-between px-4 py-3">
+      <a href="/games" class="label !text-ink-2 !shadow-none hover:!bg-lime hover:!text-on-lime">← Back</a>
+      <span class="font-display text-[15px] font-bold uppercase tracking-[-0.01em] text-ink">{{ game_name }}</span>
+      <span class="flex w-16 items-center justify-end gap-1.5 text-[11.5px] text-ink-2" id="viewer-count" {% if l.viewers == 0 %}style="display: none"{% endif %}>
+        <span class="inline-block h-2 w-2 bg-lime"></span>
+        <span data-viewers>{{ l.viewers }}</span>
+      </span>
+    </div>
+  </header>
+  <main class="min-h-0 flex-1 overflow-hidden">
+    <div id="elm" class="h-full"></div>
+  </main>
+</div>
+<script src="/assets/js/elm.js?v={{ l.build }}"></script>
+<script>
+  window.addEventListener("DOMContentLoaded", function () {
+    window.startElm({ page: "{{ page }}", id: 0, search: location.search });
+  });
+</script>
+{% endblock %}

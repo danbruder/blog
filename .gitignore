@@ -1,36 +1,17 @@
-/_build/
-/cover/
-/deps/
-/doc/
-/.fetch
-erl_crash.dump
-*.ez
-*.beam
-/config/*.secret.exs
-.elixir_ls/
-
-# Phoenix assets build output
-/priv/static/assets/
-
-# npm dependencies (assets JS toolchain + any legacy root install)
+/target/
+/dist/
 node_modules/
+/frontend/elm-stuff/
+/data/
 
-# SQLite dev/test databases
+# SQLite and DuckDB dev databases
 *.db
 *.db-shm
 *.db-wal
-
-# DuckDB dev analytics database, and its downloaded extensions cache
 *.duckdb
 *.duckdb.wal
-/duckdb_extensions/
 
-# Env files
 .env
 .env.*
-
 .DS_Store
-.superpowers/
-
-# git worktrees
 .worktrees/

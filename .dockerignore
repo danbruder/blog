@@ -1,9 +1,13 @@
-_build/
-deps/
 .git/
 .github/
+target/
+dist/
 node_modules/
+frontend/elm-stuff/
+data/
 *.db
 *.db-shm
 *.db-wal
-/priv/static/assets/
+*.duckdb
+*.duckdb.wal
+docs/

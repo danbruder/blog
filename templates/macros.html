@@ -1,0 +1,13 @@
+{% macro hero(eyebrow, title, subtitle) %}
+<header class="border-b border-ink px-6 pb-8 pt-14 sm:px-10 lg:px-14">
+  <p class="label mb-[18px]">{{ eyebrow }}</p>
+  <h1 class="max-w-[13em] font-display text-[clamp(40px,6vw,62px)] font-bold leading-[0.94] tracking-[-0.045em] text-ink">
+    {{ title }}
+  </h1>
+  {% if !subtitle.is_empty() %}
+  <p class="mt-5 max-w-[34em] text-[17px] leading-[1.55] text-ink-2">
+    {{ subtitle }}
+  </p>
+  {% endif %}
+</header>
+{% endmacro %}

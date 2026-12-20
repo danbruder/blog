@@ -1,0 +1,12 @@
+{% extends "site.html" %}
+{% block main %}
+<div class="px-6 pt-10 sm:px-10 lg:px-14">
+  <div id="elm"></div>
+</div>
+<script src="/assets/js/elm.js?v={{ l.build }}"></script>
+<script>
+  window.addEventListener("DOMContentLoaded", function () {
+    window.startElm({ page: "{{ page }}", id: {{ id }}, search: location.search });
+  });
+</script>
+{% endblock %}

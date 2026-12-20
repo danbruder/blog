@@ -1,0 +1,30 @@
+{% extends "site.html" %}
+{% import "macros.html" as m %}
+{% block main %}
+{% call m::hero("Games", "Welcome to the arcade.", "Shared, always-on, no account. Everyone who opens the page lands in the same world.") %}
+
+<div class="px-6 pt-10 sm:px-10 lg:px-14">
+  <div class="grid grid-cols-1 gap-7 sm:grid-cols-[repeat(auto-fit,minmax(280px,1fr))]">
+    {% for game in games %}
+    <div class="flex flex-col border border-ink">
+      <div class="flex aspect-[4/3] items-end border-b border-ink p-3.5" style="background: {{ game.fill }};">
+        <span class="bg-paper px-1.5 py-0.5 font-mono text-[10.5px] text-ink-3">{{ game.slot }}</span>
+      </div>
+      <div class="flex flex-1 flex-col gap-2.5 p-6">
+        <div class="flex items-baseline justify-between">
+          <h2 class="font-display text-[26px] font-bold tracking-[-0.035em] text-ink">{{ game.name }}</h2>
+          <span class="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-ink-3">{{ game.kind }}</span>
+        </div>
+        <p class="flex-1 text-[14.5px] leading-[1.5] text-ink-2">{{ game.desc }}</p>
+        <a
+          href="{{ game.href }}"
+          class="mt-1.5 self-start border border-ink bg-ink px-4 py-[9px] text-[13px] font-semibold uppercase tracking-[0.04em] text-paper !shadow-none transition-colors hover:!bg-lime hover:!text-on-lime"
+        >
+          Play →
+        </a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
