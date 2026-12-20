@@ -114,6 +114,21 @@ async fn public_pages_are_server_rendered_for_search_engines() {
 }
 
 #[tokio::test]
+async fn turbo_drive_only_on_content_pages() {
+    let app = App::test();
+    seed(&app);
+    let reload = r#"<meta name="turbo-visit-control" content="reload" />"#;
+    for page in ["/", "/writing", "/blog/first-post", "/notes", "/notes/a-note", "/podcasts", "/projects", "/games", "/no/such/page"] {
+        let r = get(&app, page).await;
+        assert!(!r.body.contains(reload) && !r.body.contains(r#"data-turbo="false""#), "{page} should use Turbo");
+    }
+    for page in ["/games/snake", "/games/sand", "/sea", "/rpsb", "/admin/login"] {
+        let r = get(&app, page).await;
+        assert!(r.body.contains(reload) && r.body.contains(r#"data-turbo="false""#), "{page} should full-load");
+    }
+}
+
+#[tokio::test]
 async fn missing_pages_drafts_and_old_urls() {
     let app = App::test();
     seed(&app);

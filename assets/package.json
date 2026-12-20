@@ -2,6 +2,7 @@
   "name": "blog-assets",
   "private": true,
   "dependencies": {
+    "@hotwired/turbo": "^8.0.23",
     "highlight.js": "^11.11.1",
     "three": "^0.169.0"
   },

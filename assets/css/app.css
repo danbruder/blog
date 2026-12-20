@@ -487,3 +487,9 @@ pre code.hljs {
     opacity: 0.75;
   }
 }
+
+/* Turbo Drive's loading bar, shown when a page visit takes over 500ms. */
+.turbo-progress-bar {
+  height: 3px;
+  background-color: var(--color-lime);
+}

@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="X-UA-Compatible" content="ie=edge" />
+    {% if !l.turbo %}<meta name="turbo-visit-control" content="reload" />{% endif %}
     {% if l.noindex %}<meta name="robots" content="noindex, nofollow" />{% endif %}
 
     <link rel="icon" href="/images/favicon.png" type="image/png" />
@@ -60,7 +61,7 @@
     <script defer src="/assets/js/app.js?v={{ l.build }}"></script>
     {% block head %}{% endblock %}
   </head>
-  <body class="min-h-screen" data-track="{{ l.track }}">
+  <body class="min-h-screen" data-track="{{ l.track }}"{% if !l.turbo %} data-turbo="false"{% endif %}>
     {% block body %}{% endblock %}
   </body>
 </html>

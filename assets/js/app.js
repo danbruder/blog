@@ -2,11 +2,44 @@
 // code highlighting, kudos, the page-view beacon and "reading now"
 // heartbeat, the Sea's page boot and minimap, and the glue that starts the
 // Elm app on /admin and the games (window.startElm).
+//
+// Turbo Drive makes links between the content pages fetch the next page
+// and swap in its <body> instead of doing a full reload, so this script
+// (and the <head>) stays loaded and `boot` runs again after every visit.
+// The Elm pages, the Sea and /rpsb always get a full page load.
+import * as Turbo from "@hotwired/turbo"
 import hljs from "highlight.js/lib/common"
 import {seaBus} from "./sea/bus.js"
 
 const $ = (sel, root = document) => root.querySelector(sel)
 const sailorId = () => window.SAILOR_ID || ""
+
+// -------------------------------------------------------------- turbo
+
+// Pages that own their lifecycle (Elm + websockets, three.js, inline boot
+// scripts) are left to the browser. Keep in step with `turbo_drive` in
+// src/web.rs, which also marks those pages so Turbo reloads them and
+// never takes over their links.
+const fullLoad = (path) =>
+  path === "/admin" || path.startsWith("/admin/") || path.startsWith("/games/") || path === "/sea" || path === "/rpsb"
+
+// Forms stay plain browser submissions (login, the newsletter popup).
+Turbo.config.forms.mode = "off"
+
+document.addEventListener("turbo:click", (e) => {
+  if (fullLoad(new URL(e.detail.url).pathname)) e.preventDefault() // a normal navigation
+})
+// Hover prefetch: the event's target is the link.
+document.addEventListener("turbo:before-prefetch", (e) => {
+  if (fullLoad(new URL(e.target.href, location.href).pathname)) e.preventDefault()
+})
+
+// Snapshots are kept for back/forward; leave out the one-off bits.
+document.addEventListener("turbo:before-cache", () => {
+  document.querySelectorAll("#flash, .kudos-confetti-field").forEach((el) => el.remove())
+  const nav = $("#mobile-nav")
+  if (nav) nav.classList.add("hidden")
+})
 
 function postJSON(url, body, opts = {}) {
   return fetch(url, {
@@ -71,7 +104,7 @@ function seaBanner() {
 
 // Rendered markdown has <pre><code class="rust">…</code></pre>.
 function highlight() {
-  document.querySelectorAll(".markdown-content pre code").forEach((block) => hljs.highlightElement(block))
+  document.querySelectorAll(".markdown-content pre code:not([data-highlighted])").forEach((block) => hljs.highlightElement(block))
 }
 
 // ------------------------------------------------------ beacon + presence
@@ -85,18 +118,33 @@ function setViewers(n) {
   if (box) box.style.display = n > 0 ? "" : "none"
 }
 
-// One page view per page load (only browsers running JS are counted, as
-// before), then a heartbeat so this tab shows up in "reading now".
+const tracked = () => document.body.dataset.track === "1"
+// The page before this one in this tab: after a Turbo visit
+// document.referrer still names the first page loaded.
+let lastUrl = null
+let presence = false
+
+// One page view per page, full load or Turbo visit (only browsers running
+// JS are counted, as before), then a heartbeat so this tab shows up in
+// "reading now".
 function track() {
-  if (document.body.dataset.track !== "1") return
-  const path = location.pathname
-  postJSON("/e", {path, referrer: document.referrer || null, sid: sailorId()})
+  const referrer = lastUrl || document.referrer || null
+  lastUrl = location.href
+  if (!tracked()) return
+  postJSON("/e", {path: location.pathname, referrer, sid: sailorId()})
     .then((r) => r.json())
     .then((d) => setViewers(d.viewers))
     .catch(() => {})
+  startPresence()
+}
+
+// Once per tab; each beat reports whatever page is showing now.
+function startPresence() {
+  if (presence) return
+  presence = true
   const beat = () => {
-    if (document.visibilityState === "hidden") return
-    postJSON("/e/ping", {path, sid: sailorId()})
+    if (document.visibilityState === "hidden" || !tracked()) return
+    postJSON("/e/ping", {path: location.pathname, sid: sailorId()})
       .then((r) => r.json())
       .then((d) => setViewers(d.viewers))
       .catch(() => {})
@@ -106,7 +154,7 @@ function track() {
     if (document.visibilityState === "visible") beat()
   })
   window.addEventListener("pagehide", () => {
-    postJSON("/e/ping", {path, sid: sailorId(), leave: true}, {keepalive: true}).catch(() => {})
+    postJSON("/e/ping", {path: location.pathname, sid: sailorId(), leave: true}, {keepalive: true}).catch(() => {})
   })
 }
 
@@ -137,6 +185,7 @@ function kudos() {
   }
 
   const markGiven = () => {
+    el.dataset.given = "true" // so a back/forward snapshot comes back given
     el.classList.remove("is-holding")
     el.classList.add("is-given")
     button.style.transform = "scale(1)"
@@ -477,7 +526,14 @@ window.startElm = function ({page, id, search}) {
 
 // ------------------------------------------------------------------- boot
 
+// Each page's <body> is booted once: on the first load, and after each
+// Turbo visit or back/forward restore (a snapshot is a fresh <body>).
+const booted = new WeakSet()
+let worklet = false
+
 function boot() {
+  if (booted.has(document.body)) return
+  booted.add(document.body)
   themeToggle()
   mobileNav()
   flash()
@@ -486,10 +542,12 @@ function boot() {
   kudos()
   track()
   sea()
-  if (typeof CSS !== "undefined" && CSS.paintWorklet) {
+  if (!worklet && typeof CSS !== "undefined" && CSS.paintWorklet) {
+    worklet = true
     CSS.paintWorklet.addModule("/assets/js/paintWorklet.js")
   }
 }
 
+document.addEventListener("turbo:load", boot)
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot)
 else boot()
